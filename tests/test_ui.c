@@ -15,10 +15,12 @@ void app_main(const app_api_t *api);
 
 static uint8_t keys[350];
 static uint8_t fb[7][128];
-static char map_label[30];
+static char map_label[32];
 static unsigned map_frames;
-static bool asset_short, blank_map, check_animation;
-static uint32_t last_map_frame;
+static bool asset_short, blank_map, check_animation, map_units_changed;
+static const char *expected_map;
+static uint32_t first_map_frame;
+static const char test_summary[] = "Dist: <1 km  Bearing: 270 deg T";
 static uint32_t elapsed;
 static size_t count, next_key;
 static bool reversed;
@@ -94,7 +96,7 @@ static void tiny(const char *s, uint8_t x, uint8_t y, bool status, bool fill)
 {
     assert(!status && fill && x + 4 * strlen(s) <= 128 && y + 6 <= 56);
     if (y == 1) {
-        assert(strlen(s) < sizeof map_label);
+        assert(y + 6 <= 8 && strlen(s) < sizeof map_label);
         strcpy(map_label, s);
     }
 }
@@ -113,14 +115,21 @@ static void line(app_fb_t fb, int16_t x, int16_t y, int16_t x2, int16_t y2, bool
 
 static void blit(void)
 {
-    if (map_label[0] || !strcmp(lcd[0], "WORLD MAP")) {
+    if (map_label[0]) {
+        if (expected_map)
+            assert(!strcmp(map_label, expected_map));
         if (check_animation) {
-            assert(!strcmp(map_label, "WORLD  +MY  xDX  EXIT"));
+            if (!map_frames)
+                first_map_frame = elapsed;
+            const uint32_t age = elapsed - first_map_frame;
+            const bool km = !strcmp(map_label, "~ 9 km  Bearing: 270 deg T");
+            if (km && !map_units_changed) {
+                assert(age % 120u != 0);  /* Refresh without waiting for animation. */
+                map_units_changed = true;
+            }
+            assert(map_units_changed ? km : !strcmp(map_label, "~ 6 mi  Bearing: 270 deg T"));
             assert(fb[1][64] == 0x80 && fb[6][64] == 0x80);
-            assert(pixel(0, 22) == ((map_frames & 4u) == 0));
-            if (map_frames)
-                assert(elapsed - last_map_frame == 120u);
-            last_map_frame = elapsed;
+            assert(pixel(0, 22) == (((age / 120u) & 4u) == 0));
         }
         ++map_frames;
         return;
@@ -164,6 +173,7 @@ static void run(const char *const *want)
     };
     raw(EXIT);
     next_key = seen = map_frames = 0;
+    map_units_changed = false;
     elapsed = UINT32_MAX - 300u;
     expected = want;
     app_main(&api);
@@ -187,38 +197,38 @@ static void test_map_pixels(void)
     const struct grid_point near = {.lat = 0, .lon = -7400}; /* x=9 */
 
     blank_map = true;
-    map_draw(&api, &west, &east, 0);
+    map_draw(&api, &west, &east, 0, test_summary);
     assert(pixel(8, 23) && pixel(9, 24) && !pixel(9, 23));
     assert(pixel(120, 24) && pixel(121, 25) && !pixel(121, 24));
     assert(pixel(0, 24) && pixel(127, 24) && !pixel(64, 24));
-    map_draw(&api, &west, &east, 1);
+    map_draw(&api, &west, &east, 1, test_summary);
     assert(!pixel(0, 24) && pixel(126, 24) && pixel(127, 24));
-    map_draw(&api, &east, &west, 0);
+    map_draw(&api, &east, &west, 0, test_summary);
     assert(pixel(0, 24) && pixel(125, 24) && !pixel(64, 24));
 
-    map_draw(&api, &polar, &polar, 0);
-    assert(strstr(map_label, "overlap") && pixel(0, 0) && pixel(126, 0) && pixel(0, 2));
+    map_draw(&api, &polar, &polar, 0, test_summary);
+    assert(!strcmp(map_label, test_summary) && pixel(0, 0) && pixel(126, 0) && pixel(0, 2));
     assert(!pixel(0, 47));
     for (unsigned i = 0; i < 128; ++i)
         assert(!fb[0][i]);  /* North-edge marker stays out of the header. */
 
     /* Even endpoints only one pixel apart retain a moving dot. */
-    map_draw(&api, &west, &near, 4);
+    map_draw(&api, &west, &near, 4, test_summary);
     assert(pixel(8, 24) && !pixel(9, 24));
-    map_draw(&api, &west, &near, 5);
+    map_draw(&api, &west, &near, 5, test_summary);
     assert(!pixel(8, 24) && pixel(9, 24));
 
     blank_map = false;
-    map_draw(&api, &west, &east, 0);
+    map_draw(&api, &west, &east, 0, test_summary);
     assert(fb[1][64] == 0x80 && fb[6][64] == 0x80);
     assert(!pixel(6, 23) && pixel(0, 24));
-    map_draw(&api, &west, &east, 4);
-    assert(!strcmp(map_label, "WORLD  +MY  xDX  EXIT"));
+    map_draw(&api, &west, &east, 4, test_summary);
+    assert(!strcmp(map_label, test_summary));
     assert(pixel(6, 23) && pixel(0, 24));
-    map_draw(&api, &polar, &polar, 4);
-    assert(strstr(map_label, "overlap") && !pixel(0, 0));
+    map_draw(&api, &polar, &polar, 4, test_summary);
+    assert(!strcmp(map_label, test_summary) && !pixel(0, 0));
     asset_short = true;
-    map_draw(&api, &west, &east, 0);
+    map_draw(&api, &west, &east, 0, test_summary);
     assert(!strcmp(lcd[3], "Map unavailable") && !pixel(64, 7));
     asset_short = false;
 }
@@ -241,7 +251,7 @@ int main(void)
                             "~ 9 km", "Bearing: 270 deg T", NULL});
     check_animation = false;
     assert(!strcmp(lcd[2], "MY: AJ00AA") && !strcmp(lcd[3], "DX: RJ90XA"));
-    assert(underline_x == 71 && underline_y == 31 && map_frames == 10);
+    assert(underline_x == 71 && underline_y == 31 && map_frames == 11 && map_units_changed);
 
     reversed = true;
     raw(IDLE); locator("OK"); tap(FLIP); locator("OK");
@@ -252,13 +262,20 @@ int main(void)
     assert(underline_x == 43 && underline_y == 23);
 
     raw(IDLE); locator("JJ00"); tap(FLIP); locator("AI09");
+    hold(MENU, 34); tap(EXIT);
+    expected_map = "~ 20015 km  Bearing: --";
     run((const char *const[]){"~ 20015 km", "Bearing: --", NULL});
+    assert(map_frames == 1);
+    expected_map = NULL;
 
     raw(IDLE); locator("AR09AX"); tap(FLIP); locator("AR09BX");
     hold(FLIP, 30);  /* Threshold reached on the release sample. */
+    hold(MENU, 34); tap(EXIT);
+    expected_map = "Dist: <1 mi  Bearing: 90 deg T";
     run((const char *const[]){"Dist: <1 km", "Bearing: 90 deg T",
                             "Dist: <1 mi", "Bearing: 90 deg T", NULL});
-    assert(underline_y == 31);
+    assert(underline_y == 31 && map_frames == 1);
+    expected_map = NULL;
 
     puts("UI: entry, redraw, reverse navigation, deletion, distance, bearing, and exit passed");
     return 0;

@@ -56,12 +56,12 @@ static void halo(app_fb_t fb, int x, int y)
 }
 
 void map_draw(const app_api_t *api, const struct grid_point *my,
-              const struct grid_point *dx, unsigned frame)
+              const struct grid_point *dx, unsigned frame, const char *summary)
 {
     api->display_clear();
     if (api->asset_read(0, api->fb[1], MAP_ASSET_SIZE) != MAP_ASSET_SIZE) {
         api->display_clear();
-        api->print_bold("WORLD MAP", 0, 127, 0);
+        api->print_tiny(summary, 4, 1, false, true);
         api->print_bold("Map unavailable", 0, 127, 3);
         api->blit_full();
         return;
@@ -71,7 +71,7 @@ void map_draw(const app_api_t *api, const struct grid_point *my,
     const int x1 = (unsigned)(my->lon + 8640) / 135u, y1 = (unsigned)(4320 - my->lat) / 180u;
     const int x2 = (unsigned)(dx->lon + 8640) / 135u, y2 = (unsigned)(4320 - dx->lat) / 180u;
     const bool overlap = x1 == x2 && y1 == y2;
-    api->print_tiny(overlap ? "WORLD  MY/DX overlap  EXIT" : "WORLD  +MY  xDX  EXIT", 4, 1, false, true);
+    api->print_tiny(summary, 4, 1, false, true);
     const bool markers = !(frame & 4u);
     if (markers) {
         halo(api->fb, x1, y1);

@@ -12,15 +12,39 @@ static char *copy_text(char *out, const char *text)
     return out;
 }
 
+static char *distance_text(const app_api_t *api, char *out, uint32_t metres, bool miles)
+{
+    if (metres && metres < (miles ? 1610u : 1000u)) {
+        out = copy_text(out, "Dist: <1");
+    } else {
+        out = copy_text(out, "~ ");
+        /* One international mile is 201168/125 metres. */
+        const uint32_t whole = miles ? (metres * 125u + 100584u) / 201168u
+                                     : (metres + 500u) / 1000u;
+        out = api->append_u32(out, whole);
+    }
+    return copy_text(out, miles ? " mi" : " km");
+}
+
+static char *bearing_text(const app_api_t *api, char *out, int32_t bearing)
+{
+    out = copy_text(out, "Bearing: ");
+    if (bearing < 0)
+        return copy_text(out, "--");
+    return copy_text(api->append_u32(out, (uint32_t)bearing), " deg T");
+}
+
+static void map_text(const app_api_t *api, char *out, const struct grid_result *r, bool miles)
+{
+    out = distance_text(api, out, r->metres, miles);
+    out = copy_text(out, "  ");
+    *bearing_text(api, out, r->bearing) = '\0';
+}
+
 static void draw(const app_api_t *api, char loc[2][7], unsigned field,
-                 unsigned cursor, bool showing_map, unsigned frame, bool miles)
+                 unsigned cursor, bool miles)
 {
     struct grid_point my, dx;
-    const bool ready = grid_decode(loc[0], &my) && grid_decode(loc[1], &dx);
-    if (showing_map && ready) {
-        map_draw(api, &my, &dx, frame);
-        return;
-    }
     api->display_clear();
     api->print_bold("GRID DISTANCE", 0, 127, 0);
     api->draw_line(api->fb, 4, 9, 123, 9, true);
@@ -40,31 +64,13 @@ static void draw(const app_api_t *api, char loc[2][7], unsigned field,
     const int16_t y = (int16_t)(23 + field * 8);
     api->draw_line(api->fb, x, y, (int16_t)(x + 5), y, true);
 
-    if (ready) {
+    if (grid_decode(loc[0], &my) && grid_decode(loc[1], &dx)) {
         struct grid_result r;
         grid_measure(&my, &dx, &r);
         char line[19];
-        char *end;
-        if (r.metres && r.metres < (miles ? 1610u : 1000u)) {
-            end = copy_text(line, "Dist: <1");
-        } else {
-            end = copy_text(line, "~ ");
-            /* One international mile is 201168/125 metres. */
-            const uint32_t whole = miles ? (r.metres * 125u + 100584u) / 201168u
-                                         : (r.metres + 500u) / 1000u;
-            end = api->append_u32(end, whole);
-        }
-        *copy_text(end, miles ? " mi" : " km") = '\0';
+        *distance_text(api, line, r.metres, miles) = '\0';
         api->print_bold(line, 0, 127, 4);
-
-        end = copy_text(line, "Bearing: ");
-        if (r.bearing < 0) {
-            end = copy_text(end, "--");
-        } else {
-            end = api->append_u32(end, (uint32_t)r.bearing);
-            end = copy_text(end, " deg T");
-        }
-        *end = '\0';
+        *bearing_text(api, line, r.bearing) = '\0';
         api->print_bold(line, 0, 127, 5);
     } else {
         api->print_bold("Enter 2/4/6 chars", 0, 127, 4);
@@ -97,12 +103,18 @@ void app_main(const app_api_t *api)
     uint8_t held = APP_KEY_INVALID;
     unsigned frame = 0;
     uint32_t started = 0, last_frame = 0;
+    struct grid_point map_my, map_dx;
+    struct grid_result map_result;
+    char summary[32];  /* 11 distance + 2 spaces + 18 bearing + NUL. */
 
     api->backlight_on();
     uint8_t previous = api->get_key();  /* Ignore the launch key until released. */
     for (;;) {
         if (redraw) {
-            draw(api, loc, field, cursor[field], showing_map, frame, miles);
+            if (showing_map)
+                map_draw(api, &map_my, &map_dx, frame, summary);
+            else
+                draw(api, loc, field, cursor[field], miles);
             redraw = false;
         }
         const uint8_t raw = api->get_key();
@@ -122,14 +134,15 @@ void app_main(const app_api_t *api)
             if ((raw == held || raw == APP_KEY_INVALID) && now - started >= HOLD_MS) {
                 if (held == APP_KEY_F) {
                     miles = !miles;
-                    redraw = !showing_map;
-                } else {
-                    struct grid_point point;
-                    if (grid_decode(loc[0], &point) && grid_decode(loc[1], &point)) {
-                        showing_map = redraw = true;
-                        frame = 0;
-                        last_frame = now;
-                    }
+                    if (showing_map)
+                        map_text(api, summary, &map_result, miles);
+                    redraw = true;
+                } else if (grid_decode(loc[0], &map_my) && grid_decode(loc[1], &map_dx)) {
+                    grid_measure(&map_my, &map_dx, &map_result);
+                    map_text(api, summary, &map_result, miles);
+                    showing_map = redraw = true;
+                    frame = 0;
+                    last_frame = now;
                 }
                 held = APP_KEY_INVALID;
             } else if (raw != held) {

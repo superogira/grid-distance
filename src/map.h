@@ -9,6 +9,6 @@
 #define MAP_ASSET_SIZE (MAP_WIDTH * MAP_HEIGHT / 8)
 
 void map_draw(const app_api_t *api, const struct grid_point *my,
-              const struct grid_point *dx, unsigned frame);
+              const struct grid_point *dx, unsigned frame, const char *summary);
 
 #endif
